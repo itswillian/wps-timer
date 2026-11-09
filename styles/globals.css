@@ -272,3 +272,13 @@ input {
         animation: none !important;
     }
 }
+
+/* Drag handle: show the focus ring only for keyboard users, not after a mouse or touch drag. */
+.task-handle:focus {
+    outline: none;
+}
+.task-handle:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+    border-radius: 10px;
+}

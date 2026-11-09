@@ -25,7 +25,7 @@ The application is hosted on Vercel and can be accessed at [https://wps-timer.ve
 ## Features
 
 - **Three modes:** focus, short break and long break, with a cycle counter. After a set number of focus sessions (4 by default) the next break is the long one.
-- **Tasks:** add tasks with a pomodoro estimate, pick the one in focus, edit, complete or delete them. Each finished focus session counts for the task in focus, and the app estimates when the remaining pomodoros will end.
+- **Tasks:** add tasks with a pomodoro estimate, pick the one in focus, edit, reorder (drag the handle, or use the arrow keys on it), complete or delete them. Each finished focus session counts for the task in focus, and the app estimates when the remaining pomodoros will end.
 - **Today:** minutes and pomodoros finished today, plus a chart of the last 7 days.
 - **Settings:** duration of each mode, how many focus sessions come before a long break, automatic start of breaks and focus sessions, alarm sound (Sino, Madeira or Digital) and browser notifications. The browser only asks for notification permission after you turn them on.
 - **Floating mini timer:** a small always-on-top window (Picture-in-Picture) with the time and the start/pause, reset and skip buttons, so the timer stays visible while you use other tabs. It needs a desktop Chromium browser (Chrome or Edge); the button is hidden elsewhere.

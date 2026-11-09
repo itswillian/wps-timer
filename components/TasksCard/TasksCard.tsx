@@ -13,6 +13,7 @@ const STEP_LABEL: CSSProperties = { fontSize: 15, fontWeight: 500, marginRight: 
 
 const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
     const { state: s, th, now } = app
+    const [dragId, setDragId] = React.useState<number | null>(null)
     const open = s.tasks.filter((t) => !t.complete)
     const left = open.reduce((a, t) => a + Math.max(t.est - t.done, 0), 0)
     const st = s.settings
@@ -36,6 +37,78 @@ const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
         left > 0
             ? left + (left === 1 ? ' pomodoro restante' : ' pomodoros restantes') + endTxt
             : 'Nenhum pomodoro pendente.'
+
+    // Drag by pointer (mouse or touch). The row lifts and follows the pointer, the others slide to make room,
+    // and the task is only moved in the list when it is dropped.
+    const startDrag = (e: React.PointerEvent<HTMLButtonElement>, id: number) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return
+        e.preventDefault()
+        const handle = e.currentTarget
+        const li = handle.closest('li') as HTMLElement | null
+        const list = li?.parentElement
+        if (!li || !list) return
+        try {
+            handle.setPointerCapture(e.pointerId)
+        } catch {
+            // No active pointer (e.g. synthetic event): dragging still works through the element listeners.
+        }
+        const rows = Array.from(list.children) as HTMLElement[]
+        const from = rows.indexOf(li)
+        const rects = rows.map((r) => r.getBoundingClientRect())
+        const gap = parseFloat(getComputedStyle(list).rowGap) || 0
+        const step = rects[from].height + gap
+        const startY = e.clientY
+        let dy = 0
+        let to = from
+        setDragId(id)
+
+        const paint = () => {
+            rows.forEach((r, i) => {
+                if (i === from) {
+                    r.style.transition = 'none'
+                    r.style.transform = 'translateY(' + dy + 'px)'
+                    r.style.zIndex = '2'
+                    return
+                }
+                let shift = 0
+                if (from < to && i > from && i <= to) shift = -step
+                if (from > to && i < from && i >= to) shift = step
+                r.style.transition = 'transform .18s ease'
+                r.style.transform = shift ? 'translateY(' + shift + 'px)' : ''
+            })
+        }
+
+        const onMove = (ev: PointerEvent) => {
+            dy = ev.clientY - startY
+            const center = rects[from].top + rects[from].height / 2 + dy
+            // Number of other rows whose middle is above the dragged centre = the new index.
+            let next = 0
+            rows.forEach((r, i) => {
+                if (i === from) return
+                if (rects[i].top + rects[i].height / 2 < center) next++
+            })
+            to = next
+            paint()
+        }
+
+        const end = () => {
+            handle.removeEventListener('pointermove', onMove)
+            handle.removeEventListener('pointerup', end)
+            handle.removeEventListener('pointercancel', end)
+            rows.forEach((r) => {
+                r.style.transition = ''
+                r.style.transform = ''
+                r.style.zIndex = ''
+            })
+            if (to !== from) app.moveTaskTo(id, to)
+            setDragId(null)
+            app.announce('Tarefa na posição ' + (to + 1) + ' de ' + rows.length)
+        }
+
+        handle.addEventListener('pointermove', onMove)
+        handle.addEventListener('pointerup', end)
+        handle.addEventListener('pointercancel', end)
+    }
 
     const renderEditing = (t: Task) => (
         <li key={t.id} style={{ listStyle: 'none' }}>
@@ -155,6 +228,7 @@ const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
         return (
             <li
                 key={t.id}
+                data-task-id={t.id}
                 style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -163,7 +237,9 @@ const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
                     borderRadius: 16,
                     border: '1.5px solid ' + (sel ? th.bg : 'transparent'),
                     background: sel ? 'color-mix(in srgb, ' + th.bg + ' 8%, white)' : '#F5F7FB',
-                    transition: 'background .2s ease,border-color .2s ease'
+                    transition: 'background .2s ease,border-color .2s ease,box-shadow .2s ease',
+                    position: 'relative',
+                    boxShadow: dragId === t.id ? '0 8px 22px rgba(28,34,48,.18)' : 'none'
                 }}
             >
                 <button
@@ -274,6 +350,42 @@ const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
                     >
                         <path d="M12 20h9" />
                         <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                    </svg>
+                </button>
+                <button
+                    data-handle-id={t.id}
+                    className="task-handle"
+                    aria-label={'Reordenar tarefa: ' + t.title + '. Arraste, ou use as setas para cima e para baixo'}
+                    onPointerDown={(e) => startDrag(e, t.id)}
+                    onKeyDown={(e) => {
+                        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                        e.preventDefault()
+                        const from = s.tasks.findIndex((x) => x.id === t.id)
+                        const to = from + (e.key === 'ArrowUp' ? -1 : 1)
+                        if (to < 0 || to >= s.tasks.length) return
+                        app.moveTaskTo(t.id, to)
+                        app.announce('Tarefa na posição ' + (to + 1) + ' de ' + s.tasks.length)
+                        app.focusHandle(t.id)
+                    }}
+                    style={{
+                        width: 28,
+                        height: 44,
+                        flex: 'none',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: '#7C869A',
+                        cursor: dragId === t.id ? 'grabbing' : 'grab',
+                        touchAction: 'none'
+                    }}
+                >
+                    <svg width="12" height="20" viewBox="0 0 12 20" aria-hidden="true" style={{ fill: 'currentColor' }}>
+                        {[3, 10, 17].map((cy) => (
+                            <React.Fragment key={cy}>
+                                <circle cx="3" cy={cy} r="1.6" />
+                                <circle cx="9" cy={cy} r="1.6" />
+                            </React.Fragment>
+                        ))}
                     </svg>
                 </button>
             </li>

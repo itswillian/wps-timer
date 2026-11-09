@@ -239,6 +239,13 @@ export function useWpsTimer() {
             if (b) b.focus()
         }, 30)
 
+    // Puts the focus back on the drag handle of a task after it moves (keyboard or drop).
+    const focusHandle = (id: number) =>
+        setTimeout(() => {
+            const b = document.querySelector<HTMLElement>('[data-handle-id="' + id + '"]')
+            if (b) b.focus()
+        }, 30)
+
     const advance = (counted: boolean) => {
         const s = ref.current
         const st = s.settings
@@ -439,6 +446,17 @@ export function useWpsTimer() {
         update({ tasks: nt, selected: pickSelected(nt, s.selected) })
     }
 
+    // Moves a task to a new index in the list (used by drag and by the keyboard). Announcing is left to the caller.
+    const moveTaskTo = (id: number, to: number) => {
+        const s = ref.current
+        const from = s.tasks.findIndex((x) => x.id === id)
+        if (from < 0 || to < 0 || to >= s.tasks.length || from === to) return
+        const nt = [...s.tasks]
+        const [moved] = nt.splice(from, 1)
+        nt.splice(to, 0, moved)
+        update({ tasks: nt })
+    }
+
     const clearDone = () => {
         const s = ref.current
         const removed: Removed[] = []
@@ -551,6 +569,9 @@ export function useWpsTimer() {
         removeTask,
         selectTask,
         toggleComplete,
+        moveTaskTo,
+        announce: say,
+        focusHandle,
         clearDone,
         undoToast,
         toggleNotif,
