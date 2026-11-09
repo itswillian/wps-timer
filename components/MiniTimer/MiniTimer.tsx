@@ -85,7 +85,11 @@ const MiniTimer: React.FC<MiniTimerProps> = ({ app, win }) => {
                     fontSize: 13
                 }}
             >
-                {THEMES[s.mode].label + ' · ' + (s.running ? 'Em andamento' : full ? 'Pronto' : 'Pausado')}
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <span>{THEMES[s.mode].label}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{s.running ? 'Em andamento' : full ? 'Pronto' : 'Pausado'}</span>
+                </span>
             </span>
 
             <div
