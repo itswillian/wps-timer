@@ -282,3 +282,7 @@ input {
     outline-offset: -2px;
     border-radius: 10px;
 }
+/* Focus that came from a pointer drop: no ring until the keyboard is used. */
+.task-handle[data-pointer-focus]:focus-visible {
+    outline: none;
+}

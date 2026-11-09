@@ -11,9 +11,25 @@ const STEP_VALUE: CSSProperties = {
 }
 const STEP_LABEL: CSSProperties = { fontSize: 15, fontWeight: 500, marginRight: 6 }
 
+// The element that actually scrolls the task list: the .tasks-scroll box on desktop, or the page on narrow screens.
+function getScroller(el: HTMLElement): HTMLElement {
+    let n = el.parentElement
+    while (n && n !== document.documentElement) {
+        const o = getComputedStyle(n).overflowY
+        if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight) return n
+        n = n.parentElement
+    }
+    return (document.scrollingElement ?? document.documentElement) as HTMLElement
+}
+
 const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
     const { state: s, th, now } = app
     const [dragId, setDragId] = React.useState<number | null>(null)
+    // Polite live region for reorder announcements; it bypasses the toast queue so they are spoken right away.
+    const [live, setLive] = React.useState('')
+    // Ends an unfinished drag if the card unmounts in the middle of it.
+    const stopDrag = React.useRef<(() => void) | null>(null)
+    React.useEffect(() => () => stopDrag.current?.(), [])
     const open = s.tasks.filter((t) => !t.complete)
     const left = open.reduce((a, t) => a + Math.max(t.est - t.done, 0), 0)
     const st = s.settings
@@ -39,14 +55,17 @@ const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
             : 'Nenhum pomodoro pendente.'
 
     // Drag by pointer (mouse or touch). The row lifts and follows the pointer, the others slide to make room,
-    // and the task is only moved in the list when it is dropped.
+    // and the task moves only when released. Cancelling the pointer just restores the list.
     const startDrag = (e: React.PointerEvent<HTMLButtonElement>, id: number) => {
         if (e.pointerType === 'mouse' && e.button !== 0) return
+        if (stopDrag.current) return // a drag is already running (e.g. a second touch point)
         e.preventDefault()
         const handle = e.currentTarget
         const li = handle.closest('li') as HTMLElement | null
         const list = li?.parentElement
         if (!li || !list) return
+        const box = getScroller(list)
+        const isWindow = box === document.scrollingElement
         try {
             handle.setPointerCapture(e.pointerId)
         } catch {
@@ -55,11 +74,16 @@ const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
         const rows = Array.from(list.children) as HTMLElement[]
         const from = rows.indexOf(li)
         const rects = rows.map((r) => r.getBoundingClientRect())
+        const savedTransitions = rows.map((r) => r.style.transition)
         const gap = parseFloat(getComputedStyle(list).rowGap) || 0
         const step = rects[from].height + gap
         const startY = e.clientY
+        const startScroll = box.scrollTop
+        const startPageY = window.scrollY
+        let clientY = e.clientY
         let dy = 0
         let to = from
+        let raf = 0
         setDragId(id)
 
         const paint = () => {
@@ -78,8 +102,12 @@ const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
             })
         }
 
-        const onMove = (ev: PointerEvent) => {
-            dy = ev.clientY - startY
+        const compute = () => {
+            // Includes how far the list has scrolled, so the row and the target follow the pointer's content position.
+            // The row must stay under the pointer, so the list's scroll and the page's scroll both count.
+            const boxScroll = isWindow ? 0 : box.scrollTop - startScroll
+            const pageScroll = window.scrollY - startPageY
+            dy = clientY - startY + boxScroll + pageScroll
             const center = rects[from].top + rects[from].height / 2 + dy
             // Number of other rows whose middle is above the dragged centre = the new index.
             let next = 0
@@ -91,23 +119,76 @@ const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
             paint()
         }
 
-        const end = () => {
-            handle.removeEventListener('pointermove', onMove)
-            handle.removeEventListener('pointerup', end)
-            handle.removeEventListener('pointercancel', end)
-            rows.forEach((r) => {
-                r.style.transition = ''
+        // Scrolls the list while the pointer is near its top or bottom edge.
+        const autoScroll = () => {
+            const b = isWindow ? { top: 0, bottom: window.innerHeight } : box.getBoundingClientRect()
+            let speed = 0
+            if (clientY < b.top + 40) speed = -Math.ceil((b.top + 40 - clientY) / 4)
+            else if (clientY > b.bottom - 40) speed = Math.ceil((clientY - (b.bottom - 40)) / 4)
+            if (speed) {
+                box.scrollTop += speed
+                compute()
+            }
+            raf = requestAnimationFrame(autoScroll)
+        }
+
+        const onMove = (ev: PointerEvent) => {
+            if (ev.pointerId !== e.pointerId) return
+            clientY = ev.clientY
+            compute()
+        }
+
+        let done = false
+        const finish = (commit: boolean) => {
+            if (done) return
+            done = true
+            if (commit) compute() // refresh the target with the latest scroll before the styles are cleared
+            cancelAnimationFrame(raf)
+            scrollTarget.removeEventListener('scroll', onScroll)
+            if (!isWindow) window.removeEventListener('scroll', onScroll)
+            window.removeEventListener('resize', onResize)
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            window.removeEventListener('pointercancel', onCancel)
+            handle.removeEventListener('lostpointercapture', onCancel)
+            stopDrag.current = null
+            rows.forEach((r, i) => {
+                r.style.transition = savedTransitions[i]
                 r.style.transform = ''
                 r.style.zIndex = ''
             })
-            if (to !== from) app.moveTaskTo(id, to)
             setDragId(null)
-            app.announce('Tarefa na posição ' + (to + 1) + ' de ' + rows.length)
+            if (!commit) return
+            if (to !== from) {
+                app.moveTaskTo(id, to)
+                setLive('Tarefa ' + title + ', posição ' + (to + 1) + ' de ' + rows.length)
+            }
+            // Keeps keyboard continuity on the moved task without showing the focus ring after a pointer drop.
+            handle.dataset.pointerFocus = ''
+            setTimeout(() => handle.focus({ preventScroll: true }), 0)
         }
+        const onUp = (ev: PointerEvent) => {
+            if (ev.pointerId === e.pointerId) finish(true)
+        }
+        const onCancel = (ev: PointerEvent) => {
+            if (ev.pointerId === e.pointerId) finish(false)
+        }
+        // Scrolling with the pointer still (wheel, keyboard, scrollbar) must also move the row and the target.
+        const onScroll = () => compute()
+        // A layout change during the drag (window resized, mobile toolbar) would leave the cached positions wrong, so the drag ends.
+        const onResize = () => finish(false)
+        const title = app.state.tasks.find((x) => x.id === id)?.title ?? ''
+        stopDrag.current = () => finish(false)
 
-        handle.addEventListener('pointermove', onMove)
-        handle.addEventListener('pointerup', end)
-        handle.addEventListener('pointercancel', end)
+        const scrollTarget: EventTarget = isWindow ? window : box
+        scrollTarget.addEventListener('scroll', onScroll, { passive: true })
+        if (!isWindow) window.addEventListener('scroll', onScroll, { passive: true })
+        window.addEventListener('resize', onResize)
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onCancel)
+        handle.addEventListener('lostpointercapture', onCancel)
+        raf = requestAnimationFrame(autoScroll)
     }
 
     const renderEditing = (t: Task) => (
@@ -357,14 +438,16 @@ const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
                     className="task-handle"
                     aria-label={'Reordenar tarefa: ' + t.title + '. Arraste, ou use as setas para cima e para baixo'}
                     onPointerDown={(e) => startDrag(e, t.id)}
+                    onBlur={(e) => delete e.currentTarget.dataset.pointerFocus}
                     onKeyDown={(e) => {
+                        delete e.currentTarget.dataset.pointerFocus
                         if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
                         e.preventDefault()
                         const from = s.tasks.findIndex((x) => x.id === t.id)
                         const to = from + (e.key === 'ArrowUp' ? -1 : 1)
                         if (to < 0 || to >= s.tasks.length) return
                         app.moveTaskTo(t.id, to)
-                        app.announce('Tarefa na posição ' + (to + 1) + ' de ' + s.tasks.length)
+                        setLive('Tarefa ' + t.title + ', posição ' + (to + 1) + ' de ' + s.tasks.length)
                         app.focusHandle(t.id)
                     }}
                     style={{
@@ -416,6 +499,13 @@ const TasksCard: React.FC<{ app: WpsTimer }> = ({ app }) => {
                 </span>
             </div>
 
+            <div
+                role="status"
+                aria-live="polite"
+                style={{ width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}
+            >
+                {live}
+            </div>
             <div className="tasks-scroll">
                 {s.tasks.length > 0 && (
                     <ul
